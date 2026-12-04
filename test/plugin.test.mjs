@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import plugin from "../src/plugin/index.js"
-import { parseFrontmatter } from "../src/plugin/lib.js"
+import { modelsReaders, parseFrontmatter, readSkills } from "../src/plugin/lib.js"
 
 const SRC = join(import.meta.dirname, "..", "src")
 const BUNDLED_AGENTS = readdirSync(join(SRC, "agents")).filter((name) => name.endsWith(".md")).length
@@ -196,18 +196,100 @@ test("other agents get neither the mode entry nor the skill", async () => {
 
 test("the setup-pstack model file becomes a session entry and follows edits and deletion", async () => {
   const modelsFile = join(mkdtempSync(join(tmpdir(), "pstack-")), "pstack-models.md")
-  const { ctx, state } = fakeContext({ modelsFile })
+  const { ctx, state } = fakeContext({ modelsFile, sessions: { s1: { agent: "poteto-mode" } } })
   await plugin.setup(ctx)
-  await state.hooks.context({ sessionID: "s1", agent: "build" })
+  await state.hooks.context({ sessionID: "s1", agent: "poteto-mode" })
   assert.equal(state.entries.s1["pstack-models"], undefined)
 
   writeFileSync(modelsFile, "# budget: large (xhigh)\nswarm workers: xai/grok-4.7#xhigh\n")
-  await state.hooks.context({ sessionID: "s1", agent: "build" })
+  await state.hooks.context({ sessionID: "s1", agent: "poteto-mode" })
   assert.match(state.entries.s1["pstack-models"], /swarm workers: xai\/grok-4\.7#xhigh/)
 
   rmSync(modelsFile)
-  await state.hooks.context({ sessionID: "s1", agent: "build" })
+  await state.hooks.context({ sessionID: "s1", agent: "poteto-mode" })
   assert.equal(state.entries.s1["pstack-models"], undefined)
+})
+
+const modelsSetup = async (sessions = {}, storage) => {
+  const modelsFile = join(mkdtempSync(join(tmpdir(), "pstack-")), "pstack-models.md")
+  writeFileSync(modelsFile, "swarm workers: claude-agent/haiku#medium\n")
+  const { ctx, state } = fakeContext({ modelsFile, sessions, storage })
+  await plugin.setup(ctx)
+  const models = async (sessionID) => {
+    await state.hooks.context({ sessionID, agent: sessions[sessionID]?.agent })
+    return state.entries[sessionID]?.["pstack-models"]
+  }
+  return { state, models }
+}
+
+test("only skills whose text names the pstack-models entry turn it on when loaded", () => {
+  assert.deepEqual([...modelsReaders(readSkills(join(SRC, "skills")))].sort(), ["arena", "poteto-mode", "setup-pstack", "swarm"])
+})
+
+test("a plain build or general session gets no models entry, and an entry already on it is removed", async () => {
+  const { state, models } = await modelsSetup({ s1: { agent: "build" }, s2: { agent: "general" } })
+  assert.equal(await models("s1"), undefined)
+  assert.equal(await models("s2"), undefined)
+  await state.hooks.prompt({ sessionID: "s1", prompt: { text: "hi" } })
+  assert.equal(state.entries.s1["pstack-models"], undefined)
+
+  const stale = await modelsSetup({ s3: { agent: "build" } })
+  stale.state.entries.s3 = { "pstack-models": "swarm workers: old", other: "kept" }
+  await stale.state.hooks.prompt({ sessionID: "s3", prompt: { text: "hi" } })
+  assert.deepEqual(stale.state.entries.s3, { other: "kept" })
+})
+
+test("the poteto-mode agent, an @poteto-mode build session, and a poteto-agent subagent get the models entry", async () => {
+  const sessions = { mode: { agent: "poteto-mode" }, commanded: { agent: "build" }, plain: { agent: "build" }, delegate: { agent: "poteto-agent", parentID: "plain" } }
+  const { state, models } = await modelsSetup(sessions)
+  await potetoMode(state, "commanded")
+  for (const sessionID of ["mode", "commanded", "delegate"]) assert.match(await models(sessionID), /swarm workers: claude-agent\/haiku#medium/, sessionID)
+  assert.equal(await models("plain"), undefined)
+})
+
+test("a session on an agent pstack does not ship gets the models entry as soon as it loads poteto-mode with the skill tool, and so do its children", async () => {
+  const sessions = {
+    runner: { agent: "my-runner" },
+    child: { agent: "general", parentID: "runner" },
+    grandchild: { agent: "explore", parentID: "child" },
+    plain: { agent: "build" },
+    plainChild: { agent: "general", parentID: "plain" },
+  }
+  const { state, models } = await modelsSetup(sessions)
+  await state.hooks.prompt({ sessionID: "runner", prompt: { text: "go" } })
+  assert.equal(state.entries.runner["pstack-models"], undefined)
+  await state.hooks["execute.after"](loaded("runner", "my-runner", "poteto-mode"))
+  assert.match(state.entries.runner["pstack-models"], /swarm workers/)
+  assert.match(await models("child"), /swarm workers/)
+  assert.match(await models("grandchild"), /swarm workers/)
+  assert.equal(await models("plainChild"), undefined)
+})
+
+test("loading swarm or arena with the skill tool, or mentioning @swarm, turns the models entry on", async () => {
+  const sessions = { a: { agent: "build" }, b: { agent: "build" }, c: { agent: "build" } }
+  const { state, models } = await modelsSetup(sessions)
+  await state.hooks["execute.after"](loaded("a", "build", "swarm"))
+  await state.hooks["execute.after"](loaded("b", "build", "arena"))
+  await state.hooks.prompt({ sessionID: "c", prompt: { text: "@swarm go", skills: [mention("swarm")] } })
+  for (const sessionID of ["a", "b", "c"]) assert.match(await models(sessionID), /swarm workers/, sessionID)
+})
+
+test("a failed skill call, a read of a skill file, or a skill that does not read the models file leaves the entry off", async () => {
+  const sessions = { failed: { agent: "build" }, read: { agent: "build" }, other: { agent: "build" } }
+  const { state, models } = await modelsSetup(sessions)
+  await state.hooks["execute.after"]({ ...loaded("failed", "build", "poteto-mode"), status: "error" })
+  await state.hooks["execute.after"]({ tool: "read", sessionID: "read", agent: "build", input: { path: join(SRC, "skills", "poteto-mode", "SKILL.md") }, status: "completed" })
+  await state.hooks["execute.after"](loaded("other", "build", "deslop"))
+  await state.hooks.prompt({ sessionID: "other", prompt: { text: "@how why", skills: [mention("how")] } })
+  for (const sessionID of ["failed", "read", "other"]) assert.equal(await models(sessionID), undefined, sessionID)
+})
+
+test("a skill-tool load that turned the models entry on survives a plugin restart on the same storage", async () => {
+  const sessions = { runner: { agent: "my-runner" } }
+  const first = await modelsSetup(sessions)
+  await first.state.hooks["execute.after"](loaded("runner", "my-runner", "poteto-mode"))
+  const { models } = await modelsSetup(sessions, first.state.storage)
+  assert.match(await models("runner"), /swarm workers/)
 })
 
 const NOT_A_ROLE =
@@ -215,11 +297,11 @@ const NOT_A_ROLE =
 
 test("the models entry says the no code line is not a role only when the line names a model", async () => {
   const modelsFile = join(mkdtempSync(join(tmpdir(), "pstack-")), "pstack-models.md")
-  const { ctx, state } = fakeContext({ modelsFile })
+  const { ctx, state } = fakeContext({ modelsFile, sessions: { s1: { agent: "poteto-mode" } } })
   await plugin.setup(ctx)
   const header = async (text) => {
     writeFileSync(modelsFile, text)
-    await state.hooks.context({ sessionID: "s1", agent: "build" })
+    await state.hooks.context({ sessionID: "s1", agent: "poteto-mode" })
     return state.entries.s1["pstack-models"].split("\n\n")[0]
   }
   assert.ok((await header("bug-fix: claude-agent/opus#medium\nno code: claude-agent/fable\n")).endsWith(` in pstack skills. ${NOT_A_ROLE}`))

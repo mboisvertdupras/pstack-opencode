@@ -5,7 +5,7 @@ import { dirname, extname, join, resolve } from "node:path"
 export const MODE_AGENT = "poteto-mode"
 export const MODELS_KEY = "pstack-models"
 export const MODE_KEY = "pstack-mode"
-const MODE_AGENTS = [MODE_AGENT, "poteto-agent"]
+export const MODE_AGENTS = [MODE_AGENT, "poteto-agent"]
 const DESLOP = "Load the `deslop` skill with the `skill` tool and follow it on the staged diff before you commit."
 const RERUN = "Then rerun `git commit` as its own command, because this whole shell command was rejected and nothing in it ran."
 
@@ -180,6 +180,8 @@ export function modelsEntry(file, text) {
   ].join(" ")
   return `${header}\n\n${text}`
 }
+
+export const modelsReaders = (skills) => new Set(skills.filter((skill) => skill.content.includes(`\`${MODELS_KEY}\``)).map((skill) => skill.id))
 
 export const isCommit = ({ tool, input }) => tool === "shell" && GIT_COMMIT.test(input.command)
 
