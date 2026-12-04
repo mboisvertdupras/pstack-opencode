@@ -5,7 +5,7 @@ description: Configure which models pstack uses per role and at what reasoning b
 
 # Setup pstack
 
-Write `~/.config/opencode/pstack-models.md`, the file that sets pstack's model per role. The plugin keeps it in every session as the `pstack-models` instruction entry.
+Write `~/.config/opencode/pstack-models.md`, the file that sets pstack's model per role. The plugin adds it as the `pstack-models` instruction entry to every session that uses pstack: a `poteto-mode` or `poteto-agent` session, an `@poteto-mode` session, a session that loaded a skill reading the entry, and any subagent below one of these.
 
 ## Steps
 
