@@ -4,6 +4,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
   MODE_AGENT,
+  MODE_AGENTS,
   MODE_KEY,
   MODELS_KEY,
   blockedBy,
@@ -11,6 +12,7 @@ import {
   isSkillEvent,
   modeEntry,
   modelsEntry,
+  modelsReaders,
   noCodeModels,
   readAgents,
   readSkills,
@@ -72,9 +74,20 @@ export default {
 
     const potetoMode = modeEntry(ROOT, skills)
     const synced = new Map()
+    const readers = modelsReaders(skills)
+    const modelsKey = (sessionID) => `models/${sessionID}`
+    const usesPstack = async (sessionID, agent) =>
+      MODE_AGENTS.includes(agent) || (await requestedMode(sessionID)) || Boolean(await ctx.storage.get(modelsKey(sessionID)))
+    const inPstack = async (sessionID, agent) => {
+      if (await usesPstack(sessionID, agent)) return true
+      const parentID = unwrap(await ctx.session.get({ sessionID }))?.parentID
+      if (!parentID) return false
+      return inPstack(parentID, unwrap(await ctx.session.get({ sessionID: parentID }))?.agent)
+    }
     const reconcileNow = async (sessionID, agent) => {
       const mode = agent === MODE_AGENT || (await requestedMode(sessionID))
-      const want = { [MODELS_KEY]: readModels(), [MODE_KEY]: mode ? potetoMode : undefined }
+      const models = (await inPstack(sessionID, agent)) ? readModels() : undefined
+      const want = { [MODELS_KEY]: models, [MODE_KEY]: mode ? potetoMode : undefined }
       let have = synced.get(sessionID)
       if (!have) {
         const entries = unwrap(await ctx.session.instructions.entry.list({ sessionID })) ?? []
@@ -122,6 +135,7 @@ export default {
       guarded("prompt", async (event) => {
         const session = unwrap(await ctx.session.get({ sessionID: event.sessionID }))
         if (event.prompt.skills?.some((skill) => skill.id === MODE_AGENT)) await ctx.storage.set(modeKey(event.sessionID), true)
+        if (event.prompt.skills?.some((skill) => readers.has(skill.id))) await ctx.storage.set(modelsKey(event.sessionID), true)
         await reconcile(event.sessionID, session?.agent)
         if (session?.agent !== MODE_AGENT) return
         const attachedKey = `attached/${event.sessionID}`
@@ -176,6 +190,12 @@ export default {
       "execute.after",
       guarded("execute.after", async (event) => {
         if (isSkillEvent(event, catalog)) await record(event.sessionID, event)
+        if (event.tool === "skill" && event.status === "completed" && readers.has(event.input.id)) {
+          await reconcileInOrder(event.sessionID, async () => {
+            await ctx.storage.set(modelsKey(event.sessionID), true)
+            await reconcileNow(event.sessionID, event.agent)
+          })
+        }
       }),
     )
   },

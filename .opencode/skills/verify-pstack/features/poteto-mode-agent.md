@@ -35,7 +35,7 @@ Preconditions:
 ## Gotchas
 
 - The reply alone does not prove the mode. The model can find the playbook by reading files. Cite the `skills` field and the entry.
-- `pstack-models` also appears in `entries` once a recipe writes the model file. It is unrelated to the mode.
+- `pstack-models` also appears in `entries` of a mode session once a recipe writes the model file. It comes with the mode but is a separate entry, and a session can carry it without the mode. See [model roles](./model-roles.md).
 - The skill is attached once per session, tracked in plugin storage. A second run on a fresh session attaches it again.
 - The `@poteto-mode` record also lives in plugin storage, so it survives a plugin restart. Use a fresh session to test `mode-other`.
 - The first-message prompt says not to do the task, so it never meets the gates. A prompt that commits in a poteto-mode session, or delegates to `poteto-agent` after a playbook with `requires` loads, is held. See [gates](./gates.md).
