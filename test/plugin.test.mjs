@@ -222,8 +222,11 @@ const modelsSetup = async (sessions = {}, storage) => {
   return { state, models }
 }
 
-test("only skills whose text names the pstack-models entry turn it on when loaded", () => {
-  assert.deepEqual([...modelsReaders(readSkills(join(SRC, "skills")))].sort(), ["arena", "poteto-mode", "setup-pstack", "swarm"])
+test("playbooks and the other skills whose text names the pstack-models entry turn it on when loaded", () => {
+  const skills = readSkills(join(SRC, "skills"))
+  const readers = modelsReaders(skills)
+  assert.deepEqual([...readers].filter((id) => skills.find((skill) => skill.id === id).kind !== "playbook").sort(), ["arena", "poteto-mode", "setup-pstack", "show-me-your-work", "swarm"])
+  for (const playbook of skills.filter((skill) => skill.kind === "playbook")) assert.ok(readers.has(playbook.id), playbook.id)
 })
 
 test("a plain build or general session gets no models entry, and an entry already on it is removed", async () => {
@@ -266,12 +269,13 @@ test("a session on an agent pstack does not ship gets the models entry as soon a
 })
 
 test("loading swarm or arena with the skill tool, or mentioning @swarm, turns the models entry on", async () => {
-  const sessions = { a: { agent: "build" }, b: { agent: "build" }, c: { agent: "build" } }
+  const sessions = { a: { agent: "build" }, b: { agent: "build" }, c: { agent: "build" }, d: { agent: "build" } }
   const { state, models } = await modelsSetup(sessions)
   await state.hooks["execute.after"](loaded("a", "build", "swarm"))
   await state.hooks["execute.after"](loaded("b", "build", "arena"))
   await state.hooks.prompt({ sessionID: "c", prompt: { text: "@swarm go", skills: [mention("swarm")] } })
-  for (const sessionID of ["a", "b", "c"]) assert.match(await models(sessionID), /swarm workers/, sessionID)
+  await state.hooks.prompt({ sessionID: "d", prompt: { text: "@feature go", skills: [mention("feature")] } })
+  for (const sessionID of ["a", "b", "c", "d"]) assert.match(await models(sessionID), /swarm workers/, sessionID)
 })
 
 test("a failed skill call, a read of a skill file, or a skill that does not read the models file leaves the entry off", async () => {

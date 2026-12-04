@@ -181,7 +181,7 @@ export function modelsEntry(file, text) {
   return `${header}\n\n${text}`
 }
 
-export const modelsReaders = (skills) => new Set(skills.filter((skill) => skill.content.includes(`\`${MODELS_KEY}\``)).map((skill) => skill.id))
+export const modelsReaders = (skills) => new Set(skills.filter((skill) => skill.kind === "playbook" || skill.content.includes(`\`${MODELS_KEY}\``)).map((skill) => skill.id))
 
 export const isCommit = ({ tool, input }) => tool === "shell" && GIT_COMMIT.test(input.command)
 
